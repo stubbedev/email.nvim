@@ -55,3 +55,15 @@ describe("row lays out status, sender, subject and a right-aligned date in the w
   eq(true, line:find("09:05 $") ~= nil)
   eq("EmailUnread", highlights[3])
 end)
+
+describe("message body lines take only the foreground of FloatBorder", function()
+  local names = { "EmailSeparator", "EmailRule", "EmailTableBorder" }
+  vim.api.nvim_set_hl(0, "FloatBorder", { fg = 0x123456, bg = 0x000000 })
+  for _, name in ipairs(names) do
+    vim.api.nvim_set_hl(0, name, {})
+  end
+  require("email.ui.highlight").setup()
+  for _, name in ipairs(names) do
+    eq({ fg = 0x123456, default = true }, vim.api.nvim_get_hl(0, { name = name }))
+  end
+end)

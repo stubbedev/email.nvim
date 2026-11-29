@@ -15,7 +15,6 @@ local GROUPS = {
   EmailFolderActive = { link = "CursorLineNr" },
   EmailCount = { link = "DiagnosticInfo" },
   EmailHeader = { link = "Label" },
-  EmailSeparator = { link = "FloatBorder" },
   EmailMarked = { link = "Visual" },
   EmailMarker = { link = "DiagnosticHint" },
   EmailFolderIcon = { link = "Special" },
@@ -28,8 +27,6 @@ local GROUPS = {
   EmailImage = { link = "Special" },
   EmailBullet = { link = "@markup.list" },
   EmailQuote = { link = "@markup.quote" },
-  EmailRule = { link = "FloatBorder" },
-  EmailTableBorder = { link = "FloatBorder" },
   EmailTableHeader = { bold = true },
   EmailWinbarTitle = { link = "Title" },
 }
@@ -53,6 +50,10 @@ local function derived()
   local groups = {}
   local link_fg = color("@markup.link.label", "fg") or color("Underlined", "fg")
   groups.EmailLink = { fg = link_fg, underline = true }
+  local line = { fg = color("FloatBorder", "fg") }
+  groups.EmailSeparator = line
+  groups.EmailRule = line
+  groups.EmailTableBorder = line
   local background = color("Normal", "bg")
   for level = 1, 6 do
     local heading = "@markup.heading." .. level .. ".markdown"
