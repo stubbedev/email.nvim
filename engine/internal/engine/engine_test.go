@@ -187,7 +187,7 @@ func TestReplyAndAddresses(t *testing.T) {
 
 func TestDraftsAndSending(t *testing.T) {
 	_, e := fixture(t)
-	draft := Draft{From: me, To: "Ann <ann@example.org>", Bcc: "hidden@example.org", Subject: "Lunch", Body: "**Friday**?", Replying: "p1@example.org"}
+	draft := Draft{From: me, To: "Ann <ann@example.org>", Bcc: "hidden@example.org", Subject: "Lunch", Body: "**Friday**?", InReplyTo: "<p1@example.org>"}
 	id, err := e.SaveDraft(draft)
 	if err != nil {
 		t.Fatal(err)
@@ -225,7 +225,7 @@ func TestDraftsAndSending(t *testing.T) {
 		t.Errorf("the Sent copy lost its Bcc: %+v", sent.Headers)
 	}
 	raw, _ := os.ReadFile(sent.Files[0])
-	if parsed, err := message.Parse(raw); err != nil || parsed.Get("In-Reply-To") != "" {
+	if parsed, err := message.Parse(raw); err != nil || parsed.Get("In-Reply-To") != "<p1@example.org>" {
 		t.Errorf("parsed sent copy: %v", err)
 	}
 
@@ -283,7 +283,7 @@ func TestCalendarReply(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if draft.To != "Organizer <org@example.org>" || draft.Subject != "Tentative: Team sync" || draft.Body != "Test User has tentatively accepted the invitation." || draft.Replying != "inv@example.org" {
+	if draft.To != "Organizer <org@example.org>" || draft.Subject != "Tentative: Team sync" || draft.Body != "Test User has tentatively accepted the invitation." || draft.InReplyTo != "<inv@example.org>" {
 		t.Errorf("draft = %+v", draft)
 	}
 	if !strings.Contains(draft.ICS, "PARTSTAT=TENTATIVE:mailto:me@example.com") {

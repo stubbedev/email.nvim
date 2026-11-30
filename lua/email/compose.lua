@@ -91,7 +91,6 @@ function M.reply(id, all)
     headers = { From = reply.from, To = reply.to, Cc = reply.cc, Subject = reply.subject },
     hidden = threading(reply),
     body = body,
-    reply_to = id,
   }
 end
 
@@ -137,7 +136,6 @@ function M.calendar_reply(id, status)
     headers = { From = reply.from, To = reply.to, Cc = "", Subject = reply.subject },
     hidden = threading(reply),
     body = { reply.body },
-    reply_to = reply.replying,
     calendar = { ics = reply.ics, label = reply.label },
   }
 end
@@ -156,7 +154,6 @@ local function payload(parsed, draft)
     body = parsed.body,
     attachments = parsed.attach,
     calendar = draft.calendar and { ics = draft.calendar.ics, method = "REPLY" } or nil,
-    replying = draft.reply_to or "",
     draft_id = draft.draft_id or "",
   }
 end

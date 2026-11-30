@@ -37,7 +37,6 @@ type Draft struct {
 	Body        string        `json:"body"`
 	Attachments []string      `json:"attachments"`
 	Calendar    *CalendarPart `json:"calendar"`
-	Replying    string        `json:"replying"`
 	DraftID     string        `json:"draft_id"`
 }
 
@@ -219,10 +218,8 @@ func (e *Engine) Send(ctx context.Context, d Draft) error {
 		}); err != nil {
 			return err
 		}
-		if d.Replying != "" {
-			if err := db.Tag([]string{d.Replying}, []notmuch.TagChange{{Tag: "replied", Add: true}}); err != nil {
-				return err
-			}
+		if err := markReplied(db, m.InReplyTo); err != nil {
+			return err
 		}
 		return e.removeDraft(db, d.DraftID)
 	})
@@ -232,12 +229,24 @@ func (e *Engine) Send(ctx context.Context, d Draft) error {
 	return nil
 }
 
+func markReplied(db *notmuch.Database, inReplyTo string) error {
+	id := strings.TrimSuffix(strings.TrimPrefix(strings.TrimSpace(inReplyTo), "<"), ">")
+	if id == "" {
+		return nil
+	}
+	if _, err := db.Message(id); errors.Is(err, notmuch.ErrNotFound) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	return db.Tag([]string{id}, []notmuch.TagChange{{Tag: "replied", Add: true}})
+}
+
 type CalendarDraft struct {
 	ReplyHeaders
-	Body     string `json:"body"`
-	ICS      string `json:"ics"`
-	Label    string `json:"label"`
-	Replying string `json:"replying"`
+	Body  string `json:"body"`
+	ICS   string `json:"ics"`
+	Label string `json:"label"`
 }
 
 var partStatWords = map[calendar.PartStat]struct{ subject, verb string }{
@@ -283,6 +292,5 @@ func (e *Engine) CalendarReply(id string, status calendar.PartStat, preferred in
 		Body:         fmt.Sprintf("%s has %s the invitation.", cmp.Or(reply.Name, reply.Address), words.verb),
 		ICS:          ics,
 		Label:        words.subject,
-		Replying:     id,
 	}, nil
 }
