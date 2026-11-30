@@ -1,12 +1,14 @@
 package mcpserver
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -32,13 +34,17 @@ var (
 	htmlFirst  = []string{"text/html", "text/plain"}
 )
 
-func Run(ctx context.Context, version string) error {
-	e, err := engine.New(engine.Config{Alternatives: plainFirst})
+func Run(ctx context.Context, version, configPath string) error {
+	cfg, path, err := loadConfig(configPath)
 	if err != nil {
 		return err
 	}
+	e, err := engine.New(cfg)
+	if err != nil {
+		return fmt.Errorf("engine config %s: %w", path, err)
+	}
 	server := mcp.NewServer(&mcp.Implementation{Name: "email-engine mcp", Version: version}, nil)
-	addTools(server, e)
+	addTools(server, e, path)
 	if err := server.Run(ctx, &mcp.StdioTransport{}); err != nil {
 		return fmt.Errorf("mcp server: %w", err)
 	}
@@ -81,6 +87,27 @@ type tagArgs struct {
 	Remove []string `json:"remove,omitempty" jsonschema:"tags to remove"`
 }
 
+type draftArgs struct {
+	ReplyTo     string   `json:"reply_to,omitempty" jsonschema:"Message-ID (notmuch_show's id field) of the message this answers. Sender, recipients, subject and threading headers come from it; from, to, cc and subject given here replace the derived ones"`
+	ReplyAll    bool     `json:"reply_all,omitempty" jsonschema:"with reply_to, also address everyone on the original's To and Cc"`
+	From        string   `json:"from,omitempty" jsonschema:"sender, e.g. 'Name <me@example.com>'; must belong to a configured account. Required unless reply_to is given"`
+	To          string   `json:"to,omitempty" jsonschema:"comma-separated recipients. Required unless reply_to is given"`
+	Cc          string   `json:"cc,omitempty" jsonschema:"comma-separated Cc recipients"`
+	Bcc         string   `json:"bcc,omitempty" jsonschema:"comma-separated Bcc recipients"`
+	Subject     string   `json:"subject,omitempty" jsonschema:"subject line"`
+	Body        string   `json:"body" jsonschema:"message body as Markdown; it is sent as plain text, plus rendered HTML when the account config enables html_alternative"`
+	Attachments []string `json:"attachments,omitempty" jsonschema:"absolute paths of files to attach"`
+	DraftID     string   `json:"draft_id,omitempty" jsonschema:"draft_id of an existing draft to replace with this one"`
+}
+
+type sendArgs struct {
+	DraftID string `json:"draft_id" jsonschema:"draft_id returned by email_draft (or the Message-ID of any message tagged draft)"`
+}
+
+type savedDraft struct {
+	DraftID string `json:"draft_id"`
+}
+
 type Message struct {
 	ID          string            `json:"id"`
 	Subject     string            `json:"subject,omitempty"`
@@ -93,7 +120,7 @@ type Message struct {
 	Body        string            `json:"body,omitempty"`
 }
 
-func addTools(s *mcp.Server, e *engine.Engine) {
+func addTools(s *mcp.Server, e *engine.Engine, configPath string) {
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "notmuch_search",
 		Description: "Search mail. Returns one JSON summary per matching thread (subject, authors, tags, date, thread id, matched message ids) — not message bodies. Use notmuch_show to read them.",
@@ -216,6 +243,91 @@ func addTools(s *mcp.Server, e *engine.Engine) {
 		}
 		return textResult(fmt.Sprintf("tagged %d messages matching %q (add=%v remove=%v)", n, a.Query, a.Add, a.Remove)), nil, nil
 	})
+
+	mcp.AddTool(s, &mcp.Tool{
+		Name: "email_draft",
+		Description: "Save an email as a draft in the account's Drafts folder, where the user can review and edit it in email.nvim. Nothing is sent. " +
+			"For a reply, pass reply_to and just the body: recipients, subject and threading headers are filled in. Returns the draft_id that email_send takes. " +
+			"Pass draft_id to replace an earlier draft instead of adding another.",
+	}, func(_ context.Context, _ *mcp.CallToolRequest, a draftArgs) (*mcp.CallToolResult, any, error) {
+		id, err := saveDraft(e, a)
+		if err != nil {
+			return nil, nil, configHint(err, configPath)
+		}
+		return jsonResult(savedDraft{DraftID: id})
+	})
+
+	mcp.AddTool(s, &mcp.Tool{
+		Name: "email_send",
+		Description: "Send a saved draft exactly as stored, over the account's SMTP server. The sent copy is filed in Sent, the message it answers is tagged replied, and the draft is deleted. " +
+			"This cannot be undone: only send a draft the user has asked to send.",
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, a sendArgs) (*mcp.CallToolResult, any, error) {
+		if strings.TrimSpace(a.DraftID) == "" {
+			return nil, nil, errors.New("draft_id must not be empty")
+		}
+		if err := e.SendDraft(ctx, a.DraftID); err != nil {
+			return nil, nil, configHint(err, configPath)
+		}
+		return textResult(fmt.Sprintf("sent draft %s; it is filed in Sent", a.DraftID)), nil, nil
+	})
+}
+
+func loadConfig(explicit string) (engine.Config, string, error) {
+	path := explicit
+	if path == "" {
+		var err error
+		if path, err = engine.ConfigPath(); err != nil {
+			return engine.Config{}, "", err
+		}
+	}
+	cfg, err := engine.LoadConfig(path)
+	if explicit == "" && errors.Is(err, fs.ErrNotExist) {
+		return engine.Config{Alternatives: plainFirst}, path, nil
+	}
+	if err != nil {
+		return engine.Config{}, "", err
+	}
+	cfg.Alternatives = plainFirst
+	return cfg, path, nil
+}
+
+func configHint(err error, configPath string) error {
+	if !errors.Is(err, engine.ErrNoAccounts) {
+		return err
+	}
+	return fmt.Errorf("%w: email.nvim saves its accounts to %s when it starts the engine, so open email.nvim once, or start this server with --config <file>", err, configPath)
+}
+
+func saveDraft(e *engine.Engine, a draftArgs) (string, error) {
+	if a.ReplyAll && a.ReplyTo == "" {
+		return "", errors.New("reply_all needs reply_to")
+	}
+	for _, path := range a.Attachments {
+		if !filepath.IsAbs(path) {
+			return "", fmt.Errorf("attachment %q must be an absolute path", path)
+		}
+	}
+	if a.DraftID != "" {
+		if err := e.IsDraft(a.DraftID); err != nil {
+			return "", fmt.Errorf("draft_id: %w", err)
+		}
+	}
+	d := engine.Draft{
+		From: a.From, To: a.To, Cc: a.Cc, Bcc: a.Bcc, Subject: a.Subject,
+		Body: a.Body, Attachments: a.Attachments, DraftID: a.DraftID,
+	}
+	if a.ReplyTo != "" {
+		r, err := e.Reply(a.ReplyTo, a.ReplyAll, 0)
+		if err != nil {
+			return "", fmt.Errorf("reply_to: %w", err)
+		}
+		d.From, d.To, d.Cc, d.Subject = cmp.Or(d.From, r.From), cmp.Or(d.To, r.To), cmp.Or(d.Cc, r.Cc), cmp.Or(d.Subject, r.Subject)
+		d.InReplyTo, d.References = r.InReplyTo, r.References
+	}
+	if err := e.CheckDraft(d); err != nil {
+		return "", err
+	}
+	return e.SaveDraft(d)
 }
 
 func text(blocks []view.Block) string {

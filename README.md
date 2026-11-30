@@ -45,8 +45,8 @@ and updates the index, and builds and sends mail over SMTP. Nothing but notmuch 
   Font icons for folders and flags.
 - Saves and opens attachments, pipes a message into a shell command (unsubscribe scripts, patch tools), and refreshes
   when the notmuch database changes.
-- `email-engine mcp` is a **Model Context Protocol server** over the same index, so AI agents can search, read, tag
-  and extract attachments (never send, move or delete).
+- `email-engine mcp` is a **Model Context Protocol server** over the same index, so AI agents can search, read, tag,
+  extract attachments, write drafts and send a stored draft (never move or delete).
 
 ## Requirements
 
@@ -201,12 +201,17 @@ programs.neovim.plugins = [ inputs.email-nvim.packages.${pkgs.stdenv.hostPlatfor
 | Command | |
 | --- | --- |
 | `email-engine serve` | email.nvim's backend: one JSON request per line on stdin, one response per line on stdout |
-| `email-engine mcp` | A Model Context Protocol server on stdio, with the tools `notmuch_search`, `notmuch_show`, `notmuch_extract`, `notmuch_count`, `notmuch_tags` and `notmuch_tag`. Attachments are written under `$XDG_CACHE_HOME/email-engine/attachments` (or `EMAIL_ENGINE_ATTACHMENT_DIR`), never returned inline |
+| `email-engine mcp [--config <file>]` | A Model Context Protocol server on stdio, with the tools `notmuch_search`, `notmuch_show`, `notmuch_extract`, `notmuch_count`, `notmuch_tags`, `notmuch_tag`, `email_draft` and `email_send`. Attachments are written under `$XDG_CACHE_HOME/email-engine/attachments` (or `EMAIL_ENGINE_ATTACHMENT_DIR`), never returned inline. Accounts come from `$XDG_STATE_HOME/email-engine/config.json`, which email.nvim writes whenever it starts the engine, or from `--config` |
 | `email-engine convert [--html [--images] \| --plain [--flowed] \| --calendar]` | Render one part from stdin as Markdown; without a flag the part is sniffed (`BEGIN:VCALENDAR`, HTML markers, else plain text) |
 | `email-engine convert --to-html` | The reverse: Markdown from stdin as an HTML fragment |
 | `email-engine version` | |
 
 An MCP client entry looks like `{ "command": "email-engine", "args": ["mcp"] }`.
+
+`email_draft` saves a draft to the account's Drafts folder and returns its `draft_id`. Given `reply_to` (a Message-ID),
+it fills in the sender, recipients, subject and threading headers, so the agent writes only the body. `email_send`
+sends a stored draft by `draft_id`, exactly as it is on disk, so the message can be reviewed in email.nvim first. Gate
+`email_send` behind a permission prompt in your MCP client and leave `email_draft` unprompted.
 
 ### HTML to Markdown
 
