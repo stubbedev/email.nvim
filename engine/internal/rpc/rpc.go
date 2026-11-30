@@ -98,6 +98,9 @@ var handlers = map[string]handler{
 		if err != nil {
 			return nil, fmt.Errorf("configure: %w", err)
 		}
+		if err := engine.SaveConfig(cfg); err != nil {
+			return nil, fmt.Errorf("configure: saving the config for email-engine mcp: %w", err)
+		}
 		s.mu.Lock()
 		s.engine = e
 		s.mu.Unlock()

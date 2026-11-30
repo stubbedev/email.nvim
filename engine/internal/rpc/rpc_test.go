@@ -7,10 +7,12 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/stubbedev/email.nvim/engine/internal/engine"
 	"github.com/stubbedev/email.nvim/engine/internal/mailtest"
 )
 
 func TestServeAnswersEveryRequestByID(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	mailtest.Setup(t, map[string]string{
 		"INBOX/new/1": mailtest.Message("a@example.org", "Ann <ann@example.org>", "me@example.com", "Hi", "Thu, 19 Nov 2026 10:00:00 +0000", "hello"),
 	})
@@ -59,6 +61,13 @@ func TestServeAnswersEveryRequestByID(t *testing.T) {
 	}
 	if responses[3].Error != "" {
 		t.Errorf("configure = %+v", responses[3])
+	}
+	path, err := engine.ConfigPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved, err := engine.LoadConfig(path); err != nil || len(saved.Accounts) != 1 || saved.Accounts[0].From != "Me <me@example.com>" {
+		t.Errorf("saved config = %+v %v", saved, err)
 	}
 	page, _ := responses[4].Result.(map[string]any)
 	if responses[4].Error != "" || page["total"] != float64(1) {

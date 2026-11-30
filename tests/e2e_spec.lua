@@ -82,6 +82,7 @@ write(
   }, "\n")
 )
 vim.env.NOTMUCH_CONFIG = config_path
+vim.env.XDG_STATE_HOME = root .. "/state"
 assert(vim.system({ "notmuch", "new", "--quiet" }):wait().code == 0)
 
 local errors, infos = {}, {}
