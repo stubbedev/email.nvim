@@ -444,6 +444,16 @@ func (d *Database) find(id string) (*C.notmuch_message_t, error) {
 	if m == nil {
 		return nil, fmt.Errorf("%w: %s", ErrNotFound, id)
 	}
+	ghost, err := flag(m, C.NOTMUCH_MESSAGE_FLAG_GHOST)
+	if err != nil || ghost {
+		C.notmuch_message_destroy(m)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("find message %s: %w", id, err)
+	}
+	if ghost {
+		return nil, fmt.Errorf("%w: %s (only referenced by other messages)", ErrNotFound, id)
+	}
 	return m, nil
 }
 

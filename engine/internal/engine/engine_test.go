@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -209,8 +210,8 @@ func TestDraftsAndSending(t *testing.T) {
 	if len(wire) != 1 || strings.Contains(wire[0], "hidden@example.org") || !strings.Contains(wire[0], "text/html") {
 		t.Errorf("wire message:\n%v", wire)
 	}
-	if _, err := e.Message(id, nil, nil); err == nil {
-		t.Error("the draft survived sending")
+	if _, err := e.Message(id, nil, nil); !errors.Is(err, notmuch.ErrNotFound) {
+		t.Errorf("the sent draft must be gone, not a ghost: %v", err)
 	}
 	if counts, _ := e.Counts([]string{"tag:sent and subject:Lunch", "tag:replied and id:p1@example.org", "tag:draft"}); !slices.Equal(counts, []int{1, 1, 0}) {
 		t.Errorf("counts after send = %v", counts)
