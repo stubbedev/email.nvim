@@ -181,7 +181,7 @@ func newAccount(number int, ac AccountConfig, root string) (*Account, error) {
 	return account, nil
 }
 
-var errNoAccounts = errors.New("no accounts are configured")
+var ErrNoAccounts = errors.New("no accounts are configured")
 
 func (e *Engine) reader() (*notmuch.Database, error) {
 	select {

@@ -102,7 +102,7 @@ func (e *Engine) destination(account *Account, files []string, action Action, fo
 func (e *Engine) Relocate(ids []string, action Action, folder, stash string, preferred int) (Undo, error) {
 	undo := Undo{Journal: maildir.Journal{Stash: stash}, WasInInbox: []string{}, WasNotInInbox: []string{}}
 	if len(e.accounts) == 0 {
-		return undo, errNoAccounts
+		return undo, ErrNoAccounts
 	}
 	if err := os.MkdirAll(stash, 0o700); err != nil {
 		return undo, fmt.Errorf("creating undo stash %s: %w", stash, err)

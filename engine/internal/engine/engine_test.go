@@ -237,6 +237,93 @@ func TestDraftsAndSending(t *testing.T) {
 	}
 }
 
+func TestSendingAStoredDraft(t *testing.T) {
+	mail, e := fixture(t)
+	attachment := filepath.Join(t.TempDir(), "notes.txt")
+	if err := os.WriteFile(attachment, []byte("agenda"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	id, err := e.SaveDraft(Draft{
+		From: me, To: "Åse Ærø <ase@example.org>", Cc: "bob@example.org", Bcc: "hidden@example.org", Subject: "Re: Plans — Friday",
+		InReplyTo: "<p1@example.org>", References: "<p1@example.org>", Body: "**Friday** works.", Attachments: []string{attachment},
+		Calendar: &CalendarPart{ICS: "BEGIN:VCALENDAR\nEND:VCALENDAR", Method: "REPLY"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.SendDraft(t.Context(), id); err == nil || !strings.Contains(err.Error(), "no smtp server") {
+		t.Errorf("send without smtp: %v", err)
+	}
+
+	fake := smtptest.Start(t, "PLAIN")
+	e.accounts[0].SMTP = &SMTPConfig{Host: "127.0.0.1", Port: fake.Port, Security: smtp.None}
+	if err := e.SendDraft(t.Context(), id); err != nil {
+		t.Fatal(err)
+	}
+	log := fake.Log()
+	for _, rcpt := range []string{"ase@example.org", "bob@example.org", "hidden@example.org"} {
+		if !strings.Contains(log, "RCPT TO:<"+rcpt+">") {
+			t.Errorf("missing recipient %s:\n%s", rcpt, log)
+		}
+	}
+	wire := fake.Messages()
+	if len(wire) != 1 {
+		t.Fatalf("wire = %v", wire)
+	}
+	parsed, err := message.Parse([]byte(wire[0]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if parsed.Get("To") != "Åse Ærø <ase@example.org>" || parsed.Get("Subject") != "Re: Plans — Friday" || parsed.Get("In-Reply-To") != "<p1@example.org>" || parsed.Get("Bcc") != "" {
+		t.Errorf("wire headers = %v", parsed.Header)
+	}
+	types := map[string]string{}
+	parsed.Root.Walk(func(p *message.Part) {
+		if p.Filename == "" {
+			types[p.ContentType] = p.Text()
+		}
+	})
+	if types["text/plain"] != "**Friday** works.\n" || !strings.Contains(types["text/html"], "<strong>Friday</strong>") || !strings.Contains(types["text/calendar"], "BEGIN:VCALENDAR") {
+		t.Errorf("wire parts = %v", types)
+	}
+	var files []string
+	parsed.Root.Walk(func(p *message.Part) {
+		if p.Filename != "" {
+			files = append(files, p.Filename+"="+string(p.Body))
+		}
+	})
+	if !slices.Equal(files, []string{"notes.txt=agenda"}) {
+		t.Errorf("attachments = %v", files)
+	}
+	if counts, _ := e.Counts([]string{"tag:sent and subject:Friday", "tag:replied and id:p1@example.org", "tag:draft"}); !slices.Equal(counts, []int{1, 1, 0}) {
+		t.Errorf("counts after send = %v", counts)
+	}
+
+	if err := e.SendDraft(t.Context(), id); !errors.Is(err, notmuch.ErrNotFound) {
+		t.Errorf("sending a sent draft again: %v", err)
+	}
+	if err := e.SendDraft(t.Context(), "p2@example.org"); err == nil || !strings.Contains(err.Error(), "not a draft") {
+		t.Errorf("sending a received message: %v", err)
+	}
+	mail.Write(t, "Drafts/cur/2001.x:2,DS", strings.Join([]string{
+		"From: " + me, "To: ann@example.org", "Subject: rich", "Message-ID: <rich@example.com>",
+		`Content-Type: multipart/alternative; boundary="b"`, "",
+		"--b", "Content-Type: text/plain", "", "plain",
+		"--b", "Content-Type: text/html", "", "<p>edited elsewhere</p>",
+		"--b--", "",
+	}, "\n"))
+	mail.Index(t)
+	if _, err := e.TagMatching("id:rich@example.com", []string{"+draft"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.SendDraft(t.Context(), "rich@example.com"); err == nil || !strings.Contains(err.Error(), "text/html") {
+		t.Errorf("sending a draft with an unknown part: %v", err)
+	}
+	if len(fake.Messages()) != 1 {
+		t.Errorf("a rejected draft reached the server: %d messages", len(fake.Messages()))
+	}
+}
+
 func TestExtract(t *testing.T) {
 	mail, e := fixture(t)
 	mail.Write(t, "INBOX/new/1005.x", strings.Join([]string{

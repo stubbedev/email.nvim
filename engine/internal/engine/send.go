@@ -10,12 +10,14 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/stubbedev/email.nvim/engine/internal/calendar"
 	"github.com/stubbedev/email.nvim/engine/internal/compose"
 	"github.com/stubbedev/email.nvim/engine/internal/maildir"
+	"github.com/stubbedev/email.nvim/engine/internal/message"
 	"github.com/stubbedev/email.nvim/engine/internal/notmuch"
 	"github.com/stubbedev/email.nvim/engine/internal/smtp"
 )
@@ -54,8 +56,20 @@ func addresses(field, value string) ([]*mail.Address, error) {
 }
 
 func (e *Engine) build(d Draft, sending bool) (*Account, *compose.Message, error) {
+	attachments := make([]compose.Attachment, 0, len(d.Attachments))
+	for _, path := range d.Attachments {
+		data, err := os.ReadFile(path) //nolint:gosec
+		if err != nil {
+			return nil, nil, fmt.Errorf("reading attachment: %w", err)
+		}
+		attachments = append(attachments, compose.Attachment{Filename: filepath.Base(path), Data: data})
+	}
+	return e.assemble(d, attachments, sending)
+}
+
+func (e *Engine) assemble(d Draft, attachments []compose.Attachment, sending bool) (*Account, *compose.Message, error) {
 	if len(e.accounts) == 0 {
-		return nil, nil, errNoAccounts
+		return nil, nil, ErrNoAccounts
 	}
 	from, err := mail.ParseAddress(d.From)
 	if err != nil {
@@ -76,7 +90,7 @@ func (e *Engine) build(d Draft, sending bool) (*Account, *compose.Message, error
 	}
 	m := &compose.Message{
 		From: from, Subject: d.Subject, InReplyTo: d.InReplyTo, References: d.References,
-		Body: d.Body, HTML: sending && e.html, Date: now, MessageID: id,
+		Body: d.Body, HTML: sending && e.html, Date: now, MessageID: id, Attachments: attachments,
 	}
 	for _, field := range []struct {
 		name  string
@@ -92,13 +106,6 @@ func (e *Engine) build(d Draft, sending bool) (*Account, *compose.Message, error
 	}
 	if d.Calendar != nil {
 		m.Calendar = &compose.Calendar{ICS: d.Calendar.ICS, Method: d.Calendar.Method}
-	}
-	for _, path := range d.Attachments {
-		data, err := os.ReadFile(path) //nolint:gosec
-		if err != nil {
-			return nil, nil, fmt.Errorf("reading attachment: %w", err)
-		}
-		m.Attachments = append(m.Attachments, compose.Attachment{Filename: filepath.Base(path), Data: data})
 	}
 	return account, m, nil
 }
@@ -189,6 +196,78 @@ func (e *Engine) Send(ctx context.Context, d Draft) error {
 	if err != nil {
 		return err
 	}
+	return e.deliver(ctx, account, m, d.DraftID)
+}
+
+func (e *Engine) SendDraft(ctx context.Context, id string) error {
+	d, attachments, err := e.stored(id)
+	if err != nil {
+		return err
+	}
+	account, m, err := e.assemble(d, attachments, true)
+	if err != nil {
+		return fmt.Errorf("draft %s: %w", id, err)
+	}
+	return e.deliver(ctx, account, m, id)
+}
+
+func (e *Engine) IsDraft(id string) error {
+	return e.read(func(db *notmuch.Database) error {
+		m, err := db.Message(id)
+		if err != nil {
+			return err
+		}
+		return draftTagged(m)
+	})
+}
+
+func draftTagged(m notmuch.Message) error {
+	if !slices.Contains(m.Tags, "draft") {
+		return fmt.Errorf("message %s is not a draft: it has no draft tag", m.ID)
+	}
+	return nil
+}
+
+func rawHeader(parsed *message.Message, name string) string {
+	return strings.Join(strings.Fields(parsed.Header.Get(name)), " ")
+}
+
+func (e *Engine) stored(id string) (Draft, []compose.Attachment, error) {
+	m, parsed, err := e.open(id)
+	if err != nil {
+		return Draft{}, nil, err
+	}
+	if err := draftTagged(m); err != nil {
+		return Draft{}, nil, err
+	}
+	d := Draft{
+		From: rawHeader(parsed, "From"), To: rawHeader(parsed, "To"), Cc: rawHeader(parsed, "Cc"),
+		Bcc: rawHeader(parsed, "Bcc"), ReplyTo: rawHeader(parsed, "Reply-To"), Subject: parsed.Get("Subject"),
+		InReplyTo: rawHeader(parsed, "In-Reply-To"), References: rawHeader(parsed, "References"),
+	}
+	var attachments []compose.Attachment
+	hasBody := false
+	var unsupported error
+	parsed.Root.Walk(func(p *message.Part) {
+		switch {
+		case unsupported != nil, strings.HasPrefix(p.ContentType, "multipart/"):
+		case p.Filename != "":
+			attachments = append(attachments, compose.Attachment{Filename: p.Filename, Data: p.Body})
+		case p.ContentType == "text/plain" && !hasBody:
+			d.Body, hasBody = p.Text(), true
+		case p.ContentType == "text/calendar" && d.Calendar == nil:
+			d.Calendar = &CalendarPart{ICS: p.Text(), Method: p.Params["method"]}
+		default:
+			unsupported = fmt.Errorf("draft %s: part %d (%s) is neither the plain-text body, a calendar part nor a named attachment, so it cannot be resent", id, p.ID, p.ContentType)
+		}
+	})
+	if unsupported != nil {
+		return Draft{}, nil, unsupported
+	}
+	return d, attachments, nil
+}
+
+func (e *Engine) deliver(ctx context.Context, account *Account, m *compose.Message, draftID string) error {
 	if account.SMTP == nil {
 		return fmt.Errorf("account %s has no smtp server configured", account.Name)
 	}
@@ -221,7 +300,7 @@ func (e *Engine) Send(ctx context.Context, d Draft) error {
 		if err := markReplied(db, m.InReplyTo); err != nil {
 			return err
 		}
-		return e.removeDraft(db, d.DraftID)
+		return e.removeDraft(db, draftID)
 	})
 	if err != nil {
 		return fmt.Errorf("the message was sent, but filing it failed: %w", err)

@@ -300,7 +300,7 @@ type ReplyHeaders struct {
 
 func (e *Engine) Reply(id string, all bool, preferred int) (ReplyHeaders, error) {
 	if len(e.accounts) == 0 {
-		return ReplyHeaders{}, errNoAccounts
+		return ReplyHeaders{}, ErrNoAccounts
 	}
 	m, parsed, err := e.open(id)
 	if err != nil {
