@@ -1,13 +1,14 @@
 {
   perSystem =
     {
+      inputs',
       lib,
       pkgs,
       self',
       ...
     }:
     let
-      goBuilder = pkgs.buildGoModule.override { go = pkgs.go_latest; };
+      goBuilder = pkgs.buildGoModule.override { go = inputs'.devtools.packages.go; };
       version = lib.fileContents ../engine/VERSION;
       meta = {
         homepage = "https://github.com/stubbedev/email.nvim";
