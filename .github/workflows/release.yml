@@ -20,8 +20,6 @@ jobs:
             os: ubuntu-22.04
           - platform: linux-arm64
             os: ubuntu-22.04-arm
-          - platform: darwin-arm64
-            os: macos-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Tag matches engine/VERSION
@@ -33,18 +31,8 @@ jobs:
             echo "tag $GITHUB_REF_NAME does not match engine/VERSION $version" >&2
             exit 1
           fi
-      - name: Install notmuch (Linux)
-        if: runner.os == 'Linux'
+      - name: Install notmuch
         run: sudo apt-get update && sudo apt-get install -y libnotmuch-dev
-      - name: Install notmuch (macOS)
-        if: runner.os == 'macOS'
-        shell: bash
-        run: |
-          set -euo pipefail
-          brew install notmuch
-          prefix="$(brew --prefix)"
-          echo "CGO_CFLAGS=-I$prefix/include" >> "$GITHUB_ENV"
-          echo "CGO_LDFLAGS=-L$prefix/lib" >> "$GITHUB_ENV"
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: engine/go.mod
@@ -59,9 +47,24 @@ jobs:
           path: dist/email-engine-*
           retention-days: 7
 
+  build-darwin:
+    name: email-engine (darwin-arm64)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
+        with:
+          source-tag: v3.24.5
+      - run: nix build --print-build-logs .#email-engine-darwin-arm64
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: darwin-arm64
+          path: result/email-engine-*
+          retention-days: 7
+
   release:
     name: publish github release
-    needs: build
+    needs: [build, build-darwin]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2

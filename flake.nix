@@ -18,6 +18,7 @@
     flake-parts.lib.mkFlake { inherit inputs; } {
       systems = builtins.attrNames devtools.packages;
       imports = [
+        ./nix/darwin.nix
         ./nix/package.nix
         ./nix/shell.nix
       ];
